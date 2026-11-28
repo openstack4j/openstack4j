@@ -1,5 +1,6 @@
 package org.openstack4j.connectors.okhttp;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
@@ -10,6 +11,8 @@ import java.util.concurrent.TimeUnit;
 import okhttp3.*;
 import okhttp3.internal.Util;
 import okhttp3.logging.HttpLoggingInterceptor;
+import okio.BufferedSink;
+import okio.Okio;
 import org.openstack4j.core.transport.*;
 import org.openstack4j.core.transport.internal.HttpLoggingFilter;
 import org.openstack4j.util.IOUtil;
@@ -96,8 +99,15 @@ public final class HttpCommand<R> {
         RequestBody body = null;
         if (request.getEntity() != null) {
             if (InputStream.class.isAssignableFrom(request.getEntity().getClass())) {
-                byte[] content = IOUtil.readBytes((InputStream) request.getEntity());
-                body = RequestBody.create(MediaType.parse(request.getContentType()), content);
+                InputStream content = (InputStream) request.getEntity();
+                MediaType contentType = MediaType.parse(request.getContentType());
+                if (HttpLoggingFilter.isLoggingEnabled()) {
+                    // The logging interceptor prints the body by reading it, so it must be held in memory to be sent
+                    // after.
+                    body = RequestBody.create(contentType, IOUtil.readBytes(content));
+                } else {
+                    body = new InputStreamRequestBody(contentType, contentLength(), content);
+                }
             } else {
                 String content = ObjectMapperSingleton.getContext(request.getEntity().getClass()).writer().writeValueAsString(request.getEntity());
                 body = RequestBody.create(MediaType.parse(request.getContentType()), content);
@@ -146,12 +156,67 @@ public final class HttpCommand<R> {
         clientReq.url(request.getUrl());
     }
 
+    /**
+     * @return the Content-Length the caller set on the request, or -1 if it set none
+     */
+    private long contentLength() {
+        if (!request.hasHeaders()) return -1;
+
+        for (Map.Entry<String, Object> h : request.getHeaders().entrySet()) {
+            if ("Content-Length".equalsIgnoreCase(h.getKey()) && h.getValue() != null) {
+                try {
+                    return Long.parseLong(String.valueOf(h.getValue()).trim());
+                } catch (NumberFormatException e) {
+                    return -1;
+                }
+            }
+        }
+        return -1;
+    }
+
     private void populateHeaders(HttpRequest<R> request) {
 
         if (!request.hasHeaders()) return;
 
         for (Map.Entry<String, Object> h : request.getHeaders().entrySet()) {
             clientReq.addHeader(h.getKey(), String.valueOf(h.getValue()));
+        }
+    }
+
+    /**
+     * A request body copied from a stream to the connection as it is read, so that a body of any size is sent in
+     * constant memory.  Without a length it is sent chunked.  It can be written once only, so OkHttp does not retry
+     * it.  The stream belongs to the caller, who closes it.
+     */
+    private static final class InputStreamRequestBody extends RequestBody {
+        private final MediaType contentType;
+        private final long contentLength;
+        private final InputStream content;
+
+        InputStreamRequestBody(MediaType contentType, long contentLength, InputStream content) {
+            this.contentType = contentType;
+            this.contentLength = contentLength;
+            this.content = content;
+        }
+
+        @Override
+        public MediaType contentType() {
+            return contentType;
+        }
+
+        @Override
+        public long contentLength() {
+            return contentLength;
+        }
+
+        @Override
+        public boolean isOneShot() {
+            return true;
+        }
+
+        @Override
+        public void writeTo(BufferedSink sink) throws IOException {
+            sink.writeAll(Okio.source(content));
         }
     }
 }
