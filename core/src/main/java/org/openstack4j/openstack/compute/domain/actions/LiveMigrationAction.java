@@ -1,6 +1,7 @@
 package org.openstack4j.openstack.compute.domain.actions;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonRootName;
 import org.openstack4j.model.compute.actions.LiveMigrateOptions;
@@ -16,6 +17,7 @@ public class LiveMigrationAction implements ServerAction {
     private static final long serialVersionUID = 1L;
 
     @JsonProperty
+    @JsonInclude(JsonInclude.Include.ALWAYS)
     private String host;
 
     @JsonProperty("block_migration")
