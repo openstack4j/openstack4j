@@ -13,6 +13,7 @@ import org.openstack4j.model.compute.Server;
 import org.openstack4j.model.compute.Server.Status;
 import org.openstack4j.model.compute.ServerPassword;
 import org.openstack4j.model.compute.actions.EvacuateOptions;
+import org.openstack4j.model.compute.actions.LiveMigrateOptions;
 import org.openstack4j.model.compute.actions.RebuildOptions;
 import org.testng.Assert;
 import org.testng.annotations.Test;
@@ -158,6 +159,24 @@ public class ServerTests extends AbstractTest {
         assertNull(console);
 
         takeRequest();
+    }
+
+    @Test
+    public void liveMigrationWithoutDestinationSendsNullHost() throws Exception {
+        respondWith(202);
+        osv3().compute().servers().liveMigrate("existing-uuid", null);
+
+        String body = takeRequest().getBody().readUtf8();
+        assertTrue(body.contains("\"host\" : null"), body);
+    }
+
+    @Test
+    public void liveMigrationPreservesExplicitDestination() throws Exception {
+        respondWith(202);
+        osv3().compute().servers().liveMigrate("existing-uuid", LiveMigrateOptions.create().host("compute-2"));
+
+        String body = takeRequest().getBody().readUtf8();
+        assertTrue(body.contains("\"host\" : \"compute-2\""), body);
     }
 
     @Test
